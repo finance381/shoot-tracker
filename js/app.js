@@ -823,7 +823,7 @@ function setupShootModal() {
     statusGroup.style.display = isEdit ? 'block' : 'none';
     // Only the edit branch fills this, so clear it or New Shoot shows the last shoot's log.
     document.getElementById('s-audit-log').innerHTML = '';
-    deleteBtn.classList.toggle('hidden', !isEdit);
+    deleteBtn.classList.toggle('hidden', !isEdit || !isAdmin());
 
     document.getElementById('s-date').value  = shoot?.date || defaults.date || new Date().toISOString().slice(0, 10);
     document.getElementById('s-time').value  = shoot?.time || '';
@@ -1209,13 +1209,41 @@ function setupShootModal() {
 
   // Delete
   deleteBtn.addEventListener('click', async () => {
-    if (!editedShoot || !confirm('Delete this shoot?')) return;
+    if (!editedShoot || !isAdmin()) return;
     try {
-      await supabase.from('shoots').delete().eq('id', editedShoot.id);
+      const { data: linked, error: linkedErr } = await supabase.from('shoot_requests')
+        .select('id, requested_by, status').eq('shoot_id', editedShoot.id);
+      if (linkedErr) throw linkedErr;
+      const n = linked?.length || 0;
+      const msg = n ? `Delete this shoot?\n\n⚠️ ${n} linked request(s) will be re-opened to Pending.` : 'Delete this shoot?';
+      if (!confirm(msg)) return;
+
+      const me = getMember();
+      const { error: auditErr } = await supabase.from('audit_log').insert({
+        shoot_id: editedShoot.id,
+        member_id: me?.id,
+        member_name: me?.name,
+        action: 'shoot_deleted',
+        from_status: editedShoot.status || null,
+        to_status: 'Deleted',
+        type_name: null,
+        department: null
+      });
+      if (auditErr) throw auditErr;
+
+      if (n) {
+        const { error: reopenErr } = await supabase.from('shoot_requests')
+          .update({ status: 'pending', shoot_id: null, reviewed_by: null, reviewed_at: null })
+          .eq('shoot_id', editedShoot.id);
+        if (reopenErr) throw reopenErr;
+      }
+
+      const { error: delErr } = await supabase.from('shoots').delete().eq('id', editedShoot.id);
+      if (delErr) throw delErr;
       syncShoot(editedShoot, 'delete');
       close();
       pages[currentPage]();
-      window.dispatchEvent(new CustomEvent('toast', { detail: 'Shoot deleted' }));
+      window.dispatchEvent(new CustomEvent('toast', { detail: n ? `Shoot deleted. ${n} request(s) re-opened.` : 'Shoot deleted.' }));
     } catch (err) {
       console.error('Delete error:', err);
       window.dispatchEvent(new CustomEvent('toast', { detail: 'Error deleting: ' + (err.message || 'unknown') }));

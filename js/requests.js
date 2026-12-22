@@ -614,7 +614,8 @@ async function openAcceptModal(req, team) {
         matchQuery = matchQuery.eq('location', location);
       }
 
-      const { data: existing } = await matchQuery;
+      const { data: existing, error: matchErr } = await matchQuery;
+      if (matchErr) throw matchErr;
       // Session is part of the match now, so a Morning Haldi and a Night
       // Wedding at the same venue on the same day stay separate.
       const match = (existing || []).find(s =>
@@ -622,6 +623,7 @@ async function openAcceptModal(req, team) {
       );
 
       let shoot;
+      let createdShootId = null;
 
       if (match) {
         // Merge: add new types + departments into existing shoot
@@ -684,6 +686,7 @@ async function openAcceptModal(req, team) {
         }).eq('id', match.id).select().single();
 
         if (upErr) throw upErr;
+        if (!updated?.id) throw new Error('Merge failed: shoot not updated');
         shoot = updated;
         await logStatusChanges(match.id, match, mergedTS, me);
 
@@ -709,18 +712,31 @@ async function openAcceptModal(req, team) {
         }).select().single();
 
         if (shootErr) throw shootErr;
+        if (!newShoot?.id) throw new Error('Shoot was not created');
         shoot = newShoot;
+        createdShootId = newShoot.id;
         await logStatusChanges(newShoot.id, null, type_statuses, me);
 
         window.dispatchEvent(new CustomEvent('toast', { detail: 'Shoot created from request!' }));
       }
 
-      await supabase.from('shoot_requests').update({
+      if (!shoot?.id) throw new Error('No shoot to link to request');
+
+      const { data: linked, error: linkErr } = await supabase.from('shoot_requests').update({
         status: 'accepted',
         reviewed_by: me?.id,
         reviewed_at: new Date().toISOString(),
-        shoot_id: shoot?.id
-      }).eq('id', req.id);
+        shoot_id: shoot.id
+      }).eq('id', req.id).select('id');
+
+      if (linkErr || !linked?.length) {
+        console.error('Accept link error:', linkErr);
+        if (createdShootId) {
+          const { error: rbErr } = await supabase.from('shoots').delete().eq('id', createdShootId);
+          if (rbErr) console.error('Rollback failed, orphan shoot:', createdShootId, rbErr);
+        }
+        throw linkErr || new Error('Could not link request to shoot');
+      }
 
       if (shoot) {
         shoot.assignee_name = assigneeLabel(shoot, team, '');
