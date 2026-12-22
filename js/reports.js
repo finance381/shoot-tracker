@@ -604,7 +604,7 @@ function renderActivityByPerson(logs, memberId) {
     if (!key) return;
     if (!byMember[key]) byMember[key] = { name: l.member_name, Shot: 0, edited: 0, Posted: 0, shootIds: new Set() };
     if (byMember[key][l.to_status] !== undefined) byMember[key][l.to_status]++;
-    byMember[key].shootIds.add(l.shoot_id);
+    if (l.shoot_id) byMember[key].shootIds.add(l.shoot_id);
   });
 
   const rows = Object.values(byMember)

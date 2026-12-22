@@ -1219,27 +1219,29 @@ function setupShootModal() {
       if (!confirm(msg)) return;
 
       const me = getMember();
-      const { error: auditErr } = await supabase.from('audit_log').insert({
-        shoot_id: editedShoot.id,
+      // Delete the shoot FIRST so RLS blocks (non-admin, stale cached is_admin)
+      // surface before we touch audit_log or reopen requests. Requires FK
+      // audit_log.shoot_id ON DELETE SET NULL so the shoot_deleted row survives.
+      const { data: deleted, error: delErr } = await supabase.from('shoots')
+        .delete().eq('id', editedShoot.id).select('id');
+      if (delErr) throw delErr;
+      if (!deleted?.length) throw new Error('Delete blocked (RLS). You may not have admin rights.');
+
+      await supabase.from('audit_log').insert({
+        shoot_id: null,
         member_id: me?.id,
         member_name: me?.name,
-        action: 'shoot_deleted',
+        type_name: `[deleted shoot ${editedShoot.id.slice(0,8)}]`,
+        department: null,
         from_status: editedShoot.status || null,
-        to_status: 'Deleted',
-        type_name: null,
-        department: null
+        to_status: 'Deleted'
       });
-      if (auditErr) throw auditErr;
 
       if (n) {
-        const { error: reopenErr } = await supabase.from('shoot_requests')
+        await supabase.from('shoot_requests')
           .update({ status: 'pending', shoot_id: null, reviewed_by: null, reviewed_at: null })
           .eq('shoot_id', editedShoot.id);
-        if (reopenErr) throw reopenErr;
       }
-
-      const { error: delErr } = await supabase.from('shoots').delete().eq('id', editedShoot.id);
-      if (delErr) throw delErr;
       syncShoot(editedShoot, 'delete');
       close();
       pages[currentPage]();

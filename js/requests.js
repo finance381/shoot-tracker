@@ -281,12 +281,17 @@ export async function render() {
       const rid = rejectBtn.dataset.rid;
       const reason = prompt('Reason for rejecting (optional):') || '';
       const me = getMember();
-      await supabase.from('shoot_requests').update({
+      const { data: rejected, error: rejectErr } = await supabase.from('shoot_requests').update({
         status: 'rejected',
         reject_reason: reason,
         reviewed_by: me?.id,
         reviewed_at: new Date().toISOString()
-      }).eq('id', rid);
+      }).eq('id', rid).select('id');
+      if (rejectErr || !rejected?.length) {
+        console.error('Reject error:', rejectErr);
+        window.dispatchEvent(new CustomEvent('toast', { detail: 'Failed to reject: ' + (rejectErr?.message || 'no row updated') }));
+        return;
+      }
       window.dispatchEvent(new CustomEvent('toast', { detail: 'Request rejected' }));
       render();
       return;
@@ -626,6 +631,7 @@ async function openAcceptModal(req, team) {
 
       let shoot;
       let createdShootId = null;
+      let mergeSnapshot = null;
 
       if (match) {
         // Merge: add new types + departments into existing shoot
@@ -677,6 +683,16 @@ async function openAcceptModal(req, team) {
         const mergedSession = session || match.session || req.session || null;
         const mergedTime = match.time && time ? (match.time < time ? match.time : time) : match.time || time;
 
+        mergeSnapshot = {
+          id: match.id,
+          type: match.type,
+          type_statuses: match.type_statuses,
+          departments: match.departments,
+          notes: match.notes,
+          requested_by: match.requested_by,
+          time: match.time,
+          session: match.session
+        };
         const { data: updated, error: upErr } = await supabase.from('shoots').update({
           type: mergedTypes,
           type_statuses: mergedTS,
@@ -738,6 +754,20 @@ async function openAcceptModal(req, team) {
           if (rbErr || !rbData?.length) {
             console.error('Rollback failed, orphan shoot:', createdShootId, rbErr);
             window.dispatchEvent(new CustomEvent('toast', { detail: `⚠️ Orphan shoot ${createdShootId.slice(0,8)} — tell admin to delete it` }));
+          }
+        } else if (mergeSnapshot) {
+          const { data: rbData, error: rbErr } = await supabase.from('shoots').update({
+            type: mergeSnapshot.type,
+            type_statuses: mergeSnapshot.type_statuses,
+            departments: mergeSnapshot.departments,
+            notes: mergeSnapshot.notes,
+            requested_by: mergeSnapshot.requested_by,
+            time: mergeSnapshot.time,
+            session: mergeSnapshot.session
+          }).eq('id', mergeSnapshot.id).select('id');
+          if (rbErr || !rbData?.length) {
+            console.error('Merge rollback failed:', mergeSnapshot.id, rbErr);
+            window.dispatchEvent(new CustomEvent('toast', { detail: `⚠️ Merge revert failed on shoot ${mergeSnapshot.id.slice(0,8)} — do NOT retry Accept, tell admin` }));
           }
         }
         throw linkErr || new Error('Could not link request to shoot');
