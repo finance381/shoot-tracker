@@ -1275,11 +1275,24 @@ function setupShootModal() {
 
 // ===== TOAST =====
 function setupToast() {
-  window.addEventListener('toast', (e) => {
-    const el = document.getElementById('toast');
-    el.textContent = e.detail;
+  const queue = [];
+  let showing = false;
+  const el = document.getElementById('toast');
+
+  const showNext = () => {
+    if (!queue.length) { showing = false; return; }
+    showing = true;
+    el.textContent = queue.shift();
     el.classList.remove('hidden');
-    setTimeout(() => el.classList.add('hidden'), 2500);
+    setTimeout(() => {
+      el.classList.add('hidden');
+      setTimeout(showNext, 250);
+    }, 2500);
+  };
+
+  window.addEventListener('toast', (e) => {
+    queue.push(e.detail);
+    if (!showing) showNext();
   });
 }
 

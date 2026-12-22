@@ -792,8 +792,6 @@ async function openAcceptModal(req, team) {
 
       close();
       render();
-      window.dispatchEvent(new CustomEvent('toast', { detail: 'Shoot created from request!' }));
-      render();
     } catch (err) {
       errEl.textContent = err.message || 'Failed to create shoot';
       errEl.classList.remove('hidden');
