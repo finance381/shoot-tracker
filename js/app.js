@@ -627,7 +627,7 @@ function setupBackButton() {
     // press falls off the end and lets the app close.
     exitArmed = true;
     backLog('toast', 'armed');
-    window.dispatchEvent(new CustomEvent('toast', { detail: 'Press back again to exit' }));
+    window.dispatchEvent(new CustomEvent('toast', { detail: { message: 'Press back again to exit', priority: true } }));
     clearTimeout(exitTimer);
     // Once the toast is gone (setupToast hides it at 2500ms), put the guard
     // back so a later press is caught again instead of exiting silently.
@@ -1277,21 +1277,45 @@ function setupShootModal() {
 function setupToast() {
   const queue = [];
   let showing = false;
+  let hideTimer = null;
+  let gapTimer = null;
   const el = document.getElementById('toast');
 
-  const showNext = () => {
-    if (!queue.length) { showing = false; return; }
+  const unpack = (detail) => {
+    if (typeof detail === 'string') return { message: detail, priority: false };
+    return { message: detail?.message || '', priority: !!detail?.priority };
+  };
+
+  const show = (message) => {
     showing = true;
-    el.textContent = queue.shift();
+    el.textContent = message;
     el.classList.remove('hidden');
-    setTimeout(() => {
+    hideTimer = setTimeout(() => {
+      hideTimer = null;
       el.classList.add('hidden');
-      setTimeout(showNext, 250);
+      gapTimer = setTimeout(() => {
+        gapTimer = null;
+        showNext();
+      }, 250);
     }, 2500);
   };
 
+  const showNext = () => {
+    if (!queue.length) { showing = false; return; }
+    show(queue.shift());
+  };
+
   window.addEventListener('toast', (e) => {
-    queue.push(e.detail);
+    const { message, priority } = unpack(e.detail);
+    if (!message) return;
+    if (priority) {
+      queue.length = 0;
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+      if (gapTimer) { clearTimeout(gapTimer); gapTimer = null; }
+      show(message);
+      return;
+    }
+    queue.push(message);
     if (!showing) showNext();
   });
 }
