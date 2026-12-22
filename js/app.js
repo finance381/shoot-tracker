@@ -1218,6 +1218,7 @@ function setupShootModal() {
       const linkedIds = (linked || []).map(r => r.id);
       const msg = n ? `Delete this shoot?\n\n⚠️ ${n} linked request(s) will be re-opened to Pending.` : 'Delete this shoot?';
       if (!confirm(msg)) return;
+      let warned = false;
 
       const me = getMember();
       // Delete the shoot FIRST so RLS blocks (non-admin, stale cached is_admin)
@@ -1240,6 +1241,7 @@ function setupShootModal() {
       if (auditErr) {
         console.error('Audit log for delete failed:', auditErr);
         window.dispatchEvent(new CustomEvent('toast', { detail: `⚠️ Shoot deleted but audit entry failed: ${auditErr.message}` }));
+        warned = true;
       }
 
       let reopenOk = true;
@@ -1251,12 +1253,15 @@ function setupShootModal() {
           console.error('Reopen requests failed:', reopenErr);
           window.dispatchEvent(new CustomEvent('toast', { detail: `⚠️ Shoot deleted but ${n} linked request(s) NOT re-opened: ${reopenErr.message}` }));
           reopenOk = false;
+          warned = true;
         }
       }
       syncShoot(editedShoot, 'delete');
       close();
       pages[currentPage]();
-      window.dispatchEvent(new CustomEvent('toast', { detail: n && reopenOk ? `Shoot deleted. ${n} request(s) re-opened.` : 'Shoot deleted.' }));
+      if (!warned) {
+        window.dispatchEvent(new CustomEvent('toast', { detail: n && reopenOk ? `Shoot deleted. ${n} request(s) re-opened.` : 'Shoot deleted.' }));
+      }
     } catch (err) {
       console.error('Delete error:', err);
       window.dispatchEvent(new CustomEvent('toast', { detail: 'Error deleting: ' + (err.message || 'unknown') }));

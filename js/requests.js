@@ -638,7 +638,7 @@ async function openAcceptModal(req, team) {
       let shoot;
       let createdShootId = null;
       let mergeSnapshot = null;
-      let mergeAuditIds = [];
+      let mergedTS = null;
 
       if (match) {
         // Merge: add new types + departments into existing shoot
@@ -649,7 +649,7 @@ async function openAcceptModal(req, team) {
 
         // Start from the match's existing map; normalize any legacy flat-string
         // value into the explicit per-dept form so later edits stay consistent.
-        const mergedTS = {};
+        mergedTS = {};
         existingTypes.forEach(t => {
           const existingForType = getDeptStatuses(match, t);
           if (Object.keys(existingForType).length === 0) {
@@ -713,7 +713,6 @@ async function openAcceptModal(req, team) {
         if (upErr) throw upErr;
         if (!updated?.id) throw new Error('Merge failed: shoot not updated');
         shoot = updated;
-        mergeAuditIds = await logStatusChanges(match.id, match, mergedTS, me);
 
         window.dispatchEvent(new CustomEvent('toast', { detail: 'Merged into existing shoot on same date & venue!' }));
       } else {
@@ -740,7 +739,6 @@ async function openAcceptModal(req, team) {
         if (!newShoot?.id) throw new Error('Shoot was not created');
         shoot = newShoot;
         createdShootId = newShoot.id;
-        await logStatusChanges(newShoot.id, null, type_statuses, me);
 
         window.dispatchEvent(new CustomEvent('toast', { detail: 'Shoot created from request!' }));
       }
@@ -776,11 +774,15 @@ async function openAcceptModal(req, team) {
             console.error('Merge rollback failed:', mergeSnapshot.id, rbErr);
             window.dispatchEvent(new CustomEvent('toast', { detail: `⚠️ Merge revert failed on shoot ${mergeSnapshot.id.slice(0,8)} — do NOT retry Accept, tell admin` }));
           }
-          if (mergeAuditIds && mergeAuditIds.length) {
-            await supabase.from('audit_log').delete().in('id', mergeAuditIds);
-          }
         }
         throw linkErr || new Error('Could not link request to shoot');
+      }
+
+      // Link succeeded — now safe to write audit rows
+      if (match) {
+        await logStatusChanges(match.id, match, mergedTS, me);
+      } else {
+        await logStatusChanges(createdShootId, null, type_statuses, me);
       }
 
       if (shoot) {
