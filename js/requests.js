@@ -44,7 +44,13 @@ async function logStatusChanges(shootId, oldShoot, newTS, me) {
       }
     });
   });
-  if (rows.length) await supabase.from('audit_log').insert(rows);
+  if (!rows.length) return [];
+  const { data, error } = await supabase.from('audit_log').insert(rows).select('id');
+  if (error) {
+    console.error('logStatusChanges insert failed:', error);
+    return [];
+  }
+  return (data || []).map(r => r.id);
 }
 
 function resetReqFilters() {
@@ -632,6 +638,7 @@ async function openAcceptModal(req, team) {
       let shoot;
       let createdShootId = null;
       let mergeSnapshot = null;
+      let mergeAuditIds = [];
 
       if (match) {
         // Merge: add new types + departments into existing shoot
@@ -706,7 +713,7 @@ async function openAcceptModal(req, team) {
         if (upErr) throw upErr;
         if (!updated?.id) throw new Error('Merge failed: shoot not updated');
         shoot = updated;
-        await logStatusChanges(match.id, match, mergedTS, me);
+        mergeAuditIds = await logStatusChanges(match.id, match, mergedTS, me);
 
         window.dispatchEvent(new CustomEvent('toast', { detail: 'Merged into existing shoot on same date & venue!' }));
       } else {
@@ -768,6 +775,9 @@ async function openAcceptModal(req, team) {
           if (rbErr || !rbData?.length) {
             console.error('Merge rollback failed:', mergeSnapshot.id, rbErr);
             window.dispatchEvent(new CustomEvent('toast', { detail: `⚠️ Merge revert failed on shoot ${mergeSnapshot.id.slice(0,8)} — do NOT retry Accept, tell admin` }));
+          }
+          if (mergeAuditIds && mergeAuditIds.length) {
+            await supabase.from('audit_log').delete().in('id', mergeAuditIds);
           }
         }
         throw linkErr || new Error('Could not link request to shoot');

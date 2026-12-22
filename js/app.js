@@ -1215,6 +1215,7 @@ function setupShootModal() {
         .select('id, requested_by, status').eq('shoot_id', editedShoot.id);
       if (linkedErr) throw linkedErr;
       const n = linked?.length || 0;
+      const linkedIds = (linked || []).map(r => r.id);
       const msg = n ? `Delete this shoot?\n\n⚠️ ${n} linked request(s) will be re-opened to Pending.` : 'Delete this shoot?';
       if (!confirm(msg)) return;
 
@@ -1227,7 +1228,7 @@ function setupShootModal() {
       if (delErr) throw delErr;
       if (!deleted?.length) throw new Error('Delete blocked (RLS). You may not have admin rights.');
 
-      await supabase.from('audit_log').insert({
+      const { error: auditErr } = await supabase.from('audit_log').insert({
         shoot_id: null,
         member_id: me?.id,
         member_name: me?.name,
@@ -1236,16 +1237,26 @@ function setupShootModal() {
         from_status: editedShoot.status || null,
         to_status: 'Deleted'
       });
+      if (auditErr) {
+        console.error('Audit log for delete failed:', auditErr);
+        window.dispatchEvent(new CustomEvent('toast', { detail: `⚠️ Shoot deleted but audit entry failed: ${auditErr.message}` }));
+      }
 
+      let reopenOk = true;
       if (n) {
-        await supabase.from('shoot_requests')
+        const { error: reopenErr } = await supabase.from('shoot_requests')
           .update({ status: 'pending', shoot_id: null, reviewed_by: null, reviewed_at: null })
-          .eq('shoot_id', editedShoot.id);
+          .in('id', linkedIds);
+        if (reopenErr) {
+          console.error('Reopen requests failed:', reopenErr);
+          window.dispatchEvent(new CustomEvent('toast', { detail: `⚠️ Shoot deleted but ${n} linked request(s) NOT re-opened: ${reopenErr.message}` }));
+          reopenOk = false;
+        }
       }
       syncShoot(editedShoot, 'delete');
       close();
       pages[currentPage]();
-      window.dispatchEvent(new CustomEvent('toast', { detail: n ? `Shoot deleted. ${n} request(s) re-opened.` : 'Shoot deleted.' }));
+      window.dispatchEvent(new CustomEvent('toast', { detail: n && reopenOk ? `Shoot deleted. ${n} request(s) re-opened.` : 'Shoot deleted.' }));
     } catch (err) {
       console.error('Delete error:', err);
       window.dispatchEvent(new CustomEvent('toast', { detail: 'Error deleting: ' + (err.message || 'unknown') }));
