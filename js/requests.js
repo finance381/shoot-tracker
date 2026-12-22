@@ -1,6 +1,6 @@
 import { supabase } from './supabase.js';
 import { assigneeLabel } from './assignees.js';
-import { getMember } from './auth.js';
+import { getMember, isAdmin } from './auth.js';
 import { getDeptStatuses } from './shoot-status.js';
 
 // filterSearch is user-typed and goes back into an attribute, so escape it.
@@ -269,6 +269,7 @@ export async function render() {
     const acceptBtn = e.target.closest('.req-accept-btn');
     if (acceptBtn) {
       e.stopPropagation();
+      if (!isAdmin()) return;
       openAcceptModal(requests.find(r => r.id === acceptBtn.dataset.rid), team);
       return;
     }
@@ -276,6 +277,7 @@ export async function render() {
     const rejectBtn = e.target.closest('.req-reject-btn');
     if (rejectBtn) {
       e.stopPropagation();
+      if (!isAdmin()) return;
       const rid = rejectBtn.dataset.rid;
       const reason = prompt('Reason for rejecting (optional):') || '';
       const me = getMember();
@@ -314,7 +316,7 @@ function renderRequestCard(r, team) {
           <div class="req-card-name">${r.requested_by}</div>
           <div class="req-card-meta">${dateStr}${timeStr ? ' at ' + timeStr : ''} · ${ago}</div>
         </div>
-        ${r.status === 'pending' ? `
+        ${r.status === 'pending' && isAdmin() ? `
           <div class="req-card-actions">
             <button class="req-accept-btn" data-rid="${r.id}">✓ Accept</button>
             <button class="req-reject-btn" data-rid="${r.id}">✗ Reject</button>
@@ -732,8 +734,11 @@ async function openAcceptModal(req, team) {
       if (linkErr || !linked?.length) {
         console.error('Accept link error:', linkErr);
         if (createdShootId) {
-          const { error: rbErr } = await supabase.from('shoots').delete().eq('id', createdShootId);
-          if (rbErr) console.error('Rollback failed, orphan shoot:', createdShootId, rbErr);
+          const { data: rbData, error: rbErr } = await supabase.from('shoots').delete().eq('id', createdShootId).select('id');
+          if (rbErr || !rbData?.length) {
+            console.error('Rollback failed, orphan shoot:', createdShootId, rbErr);
+            window.dispatchEvent(new CustomEvent('toast', { detail: `⚠️ Orphan shoot ${createdShootId.slice(0,8)} — tell admin to delete it` }));
+          }
         }
         throw linkErr || new Error('Could not link request to shoot');
       }
